@@ -31,9 +31,11 @@ type WorkPackage struct {
 	StartDate   string `json:"startDate"`
 	DueDate     string `json:"dueDate"`
 	// Date replaces StartDate and DueDate on milestones.
-	Date      string `json:"date"`
-	UpdatedAt string `json:"updatedAt"`
-	Links     struct {
+	Date string `json:"date"`
+	// EstimatedTime is an ISO 8601 duration.
+	EstimatedTime string `json:"estimatedTime"`
+	UpdatedAt     string `json:"updatedAt"`
+	Links         struct {
 		Status   Link   `json:"status"`
 		Type     Link   `json:"type"`
 		Project  Link   `json:"project"`
@@ -68,6 +70,16 @@ type Activity struct {
 	Comment   Text   `json:"comment"`
 	Links     struct {
 		User Link `json:"user"`
+	} `json:"_links"`
+}
+
+// Relation connects two work packages. Type reads from From to To.
+type Relation struct {
+	Type        string `json:"type"`
+	ReverseType string `json:"reverseType"`
+	Links       struct {
+		From Link `json:"from"`
+		To   Link `json:"to"`
 	} `json:"_links"`
 }
 

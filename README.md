@@ -96,6 +96,7 @@ several requests.
 
 ```sh
 opj wp tree                          # your open work nested under parents
+opj wp relate 123 456                # "relates"; -t for follows, blocks and others
 opj check                            # reporting gaps: missing dates, overdue, stale
 opj projects | types | statuses
 
@@ -110,7 +111,14 @@ opj attach rm 789
 `wp create` and `wp update` fill an empty date when the status implies one, and
 show it in the preview. `In progress` (`研發中`) sets the start date, and
 `Closed` (`已完成`) sets the finish date. Existing dates are never overwritten,
-and parents and milestones are left alone.
+and parents and milestones are left alone. `--start none` and `--due none` leave
+the date empty, or clear it.
+
+Both also take `--estimate` for the estimated work, such as `8`, `1h30m` or
+`none`.
+
+The preview of `wp update` names the assignee and says `NOT YOU` when the work
+package belongs to someone else.
 
 ## Writing and scripting
 
