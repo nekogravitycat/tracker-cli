@@ -112,6 +112,83 @@ func TestUpdateFillsStartDate(t *testing.T) {
 	}
 }
 
+func TestUpdateDateNone(t *testing.T) {
+	s, writes := fakeServer(t)
+	out, err := run(t, s.URL, "", false, "wp", "update", "7", "-s", "In progress", "--start", "none", "--due", "none", "--yes")
+	if err != nil {
+		t.Fatal(err, out)
+	}
+	want := `PATCH /api/v3/work_packages/7 {"_links":{"status":{"href":"/api/v3/statuses/7"}},"dueDate":null,"lockVersion":3,"startDate":null}`
+	if len(*writes) != 1 || (*writes)[0] != want {
+		t.Fatalf("writes = %v, want %s", *writes, want)
+	}
+	if !strings.Contains(out, "start date: none") || strings.Contains(out, "(auto)") {
+		t.Fatalf("unexpected preview:\n%s", out)
+	}
+}
+
+func TestUpdateEstimate(t *testing.T) {
+	for value, want := range map[string]struct{ body, preview string }{
+		"40":    {`"PT40H0M"`, "estimate: 40.00h"},
+		"1h30m": {`"PT1H30M"`, "estimate: 1.50h"},
+		"none":  {`null`, "estimate: none"},
+	} {
+		t.Run(value, func(t *testing.T) {
+			s, writes := fakeServer(t)
+			out, err := run(t, s.URL, "", false, "wp", "update", "7", "--estimate", value, "--yes")
+			if err != nil {
+				t.Fatal(err, out)
+			}
+			body := `PATCH /api/v3/work_packages/7 {"estimatedTime":` + want.body + `,"lockVersion":3}`
+			if len(*writes) != 1 || (*writes)[0] != body {
+				t.Fatalf("writes = %v, want %s", *writes, body)
+			}
+			if !strings.Contains(out, want.preview) {
+				t.Fatalf("preview does not show the estimate:\n%s", out)
+			}
+		})
+	}
+	for _, value := range []string{"0", "-1", "Inf", "PT8H", ""} {
+		s, writes := fakeServer(t)
+		if _, err := run(t, s.URL, "", false, "wp", "update", "7", "--estimate", value, "--yes"); err == nil || len(*writes) != 0 {
+			t.Errorf("--estimate %q accepted: %v", value, *writes)
+		}
+	}
+}
+
+func TestRowEstimate(t *testing.T) {
+	if got := row(api.WorkPackage{EstimatedTime: "P1DT16H"}).Estimate; got != 40 {
+		t.Errorf("estimate = %v, want 40", got)
+	}
+}
+
+func TestUpdateShowsAssignee(t *testing.T) {
+	for assignee, want := range map[string]string{
+		`{"href":null}`: "(unassigned)",
+		`{"href":"/api/v3/users/5","title":"Me"}`:    "(assignee: Me)",
+		`{"href":"/api/v3/users/6","title":"Other"}`: "(assignee: Other, NOT YOU)",
+	} {
+		t.Run(want, func(t *testing.T) {
+			mux := http.NewServeMux()
+			mux.HandleFunc("GET /api/v3/users/me", func(w http.ResponseWriter, _ *http.Request) {
+				io.WriteString(w, `{"id":5,"name":"Me"}`)
+			})
+			mux.HandleFunc("GET /api/v3/work_packages/7", func(w http.ResponseWriter, _ *http.Request) {
+				io.WriteString(w, `{"id":7,"subject":"Demo","_links":{"assignee":`+assignee+`}}`)
+			})
+			mux.HandleFunc("POST /api/v3/work_packages/7/form", func(w http.ResponseWriter, _ *http.Request) {
+				io.WriteString(w, `{}`)
+			})
+			s := httptest.NewServer(mux)
+			defer s.Close()
+			out, err := run(t, s.URL, "", false, "wp", "update", "7", "--subject", "x")
+			if !errors.Is(err, kit.ErrNotConfirmed) || !strings.Contains(out, "Update #7 Demo "+want+"\n") {
+				t.Fatalf("err = %v\n%s", err, out)
+			}
+		})
+	}
+}
+
 func TestAutoDate(t *testing.T) {
 	var task api.WorkPackage
 	task.Links.Type.Title = "Task"
@@ -158,12 +235,12 @@ func TestInspect(t *testing.T) {
 
 func TestDurations(t *testing.T) {
 	for in, want := range map[string]int{"1.5": 90, "1h30m": 90, "45m": 45, "24": 1440} {
-		if got, err := parseHours(in); err != nil || got != want {
+		if got, err := parseHours(in, 24); err != nil || got != want {
 			t.Errorf("parseHours(%q) = %d, %v", in, got, err)
 		}
 	}
 	for _, in := range []string{"0", "-1", "25", "abc", "NaN", "Inf"} {
-		if _, err := parseHours(in); err == nil {
+		if _, err := parseHours(in, 24); err == nil {
 			t.Errorf("parseHours(%q) accepted", in)
 		}
 	}

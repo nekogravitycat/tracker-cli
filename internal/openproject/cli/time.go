@@ -19,8 +19,8 @@ import (
 )
 
 // parseHours accepts decimal hours ("1.5") or a Go duration ("1h30m", "45m")
-// and returns whole minutes.
-func parseHours(s string) (int, error) {
+// and returns whole minutes, up to limit hours.
+func parseHours(s string, limit int) (int, error) {
 	var minutes float64
 	if h, err := strconv.ParseFloat(s, 64); err == nil {
 		minutes = h * 60
@@ -32,8 +32,8 @@ func parseHours(s string) (int, error) {
 		minutes = d.Minutes()
 	}
 	m := math.Round(minutes)
-	if !(m >= 1 && m <= 24*60) {
-		return 0, fmt.Errorf("duration %q must be between 1 minute and 24 hours", s)
+	if !(m >= 1 && m <= float64(limit*60)) {
+		return 0, fmt.Errorf("duration %q must be between 1 minute and %d hours", s, limit)
 	}
 	return int(m), nil
 }
@@ -170,7 +170,7 @@ func (a *app) timeFields(cmd *cobra.Command, cur timeRow, body map[string]any) (
 	var changes []change
 	if cmd.Flags().Changed("hours") {
 		s, _ := cmd.Flags().GetString("hours")
-		m, err := parseHours(s)
+		m, err := parseHours(s, 24)
 		if err != nil {
 			return nil, err
 		}

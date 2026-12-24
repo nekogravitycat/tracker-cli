@@ -28,7 +28,9 @@ type wpRow struct {
 	Assignee string `json:"assignee,omitempty"`
 	Start    string `json:"start,omitempty"`
 	Due      string `json:"due,omitempty"`
-	Updated  string `json:"updated"`
+	// Estimate is in hours.
+	Estimate float64 `json:"estimate,omitzero"`
+	Updated  string  `json:"updated"`
 }
 
 func row(w api.WorkPackage) wpRow {
@@ -39,7 +41,7 @@ func row(w api.WorkPackage) wpRow {
 	return wpRow{
 		ID: w.ID, Subject: w.Subject, Type: w.Links.Type.Title, Status: w.Links.Status.Title,
 		Project: w.Links.Project.Title, Parent: w.Links.Parent.ID(), Assignee: w.Links.Assignee.Title,
-		Start: start, Due: due, Updated: w.UpdatedAt,
+		Start: start, Due: due, Estimate: round2(isoHours(w.EstimatedTime)), Updated: w.UpdatedAt,
 	}
 }
 
@@ -116,7 +118,7 @@ func getWP(ctx context.Context, c *api.Client, id int) (api.WorkPackage, error) 
 
 func (a *app) wpCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "wp", Short: "Work packages"}
-	cmd.AddCommand(a.wpListCmd(), a.wpSearchCmd(), a.wpTreeCmd(), a.wpShowCmd(), a.wpCreateCmd(), a.wpUpdateCmd(), a.wpCommentCmd())
+	cmd.AddCommand(a.wpListCmd(), a.wpSearchCmd(), a.wpTreeCmd(), a.wpShowCmd(), a.wpCreateCmd(), a.wpUpdateCmd(), a.wpCommentCmd(), a.wpRelateCmd())
 	return cmd
 }
 
@@ -304,7 +306,7 @@ type commentRow struct {
 func (a *app) wpShowCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "show <id>",
-		Short: "Show one work package with its comments and attachments",
+		Short: "Show one work package with its relations, comments and attachments",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
@@ -325,6 +327,10 @@ func (a *app) wpShowCmd() *cobra.Command {
 				return err
 			}
 			files, err := api.List[api.Attachment](ctx, c, fmt.Sprintf("/work_packages/%d/attachments", id), nil)
+			if err != nil {
+				return err
+			}
+			rels, err := relations(ctx, c, id)
 			if err != nil {
 				return err
 			}
@@ -352,9 +358,10 @@ func (a *app) wpShowCmd() *cobra.Command {
 				wpRow
 				Description string           `json:"description,omitempty"`
 				Children    []wpRef          `json:"children,omitempty"`
+				Relations   []relationRow    `json:"relations,omitempty"`
 				Comments    []commentRow     `json:"comments,omitempty"`
 				Attachments []api.Attachment `json:"attachments,omitempty"`
-			}{wpRow: row(w), Description: w.Description.Raw, Comments: comments, Attachments: files}
+			}{wpRow: row(w), Description: w.Description.Raw, Relations: rels, Comments: comments, Attachments: files}
 			for _, ch := range w.Links.Children {
 				v.Children = append(v.Children, wpRef{ID: ch.ID(), Subject: ch.Title})
 			}
@@ -362,11 +369,17 @@ func (a *app) wpShowCmd() *cobra.Command {
 				fmt.Fprintf(out, "#%d %s\n", v.ID, v.Subject)
 				fmt.Fprintf(out, "%s | %s | %s\n", v.Project, v.Type, v.Status)
 				fmt.Fprintf(out, "Assignee: %s  Start: %s  Due: %s\n", cmp.Or(v.Assignee, "-"), cmp.Or(v.Start, "-"), cmp.Or(v.Due, "-"))
+				if v.Estimate != 0 {
+					fmt.Fprintf(out, "Estimate: %.2fh\n", v.Estimate)
+				}
 				if p := w.Links.Parent; p.Href != "" {
 					fmt.Fprintf(out, "Parent: #%d %s\n", p.ID(), p.Title)
 				}
 				for _, ch := range v.Children {
 					fmt.Fprintf(out, "Child: #%d %s\n", ch.ID, ch.Subject)
+				}
+				for _, r := range v.Relations {
+					fmt.Fprintf(out, "Relation: %s #%d %s\n", r.Type, r.ID, r.Subject)
 				}
 				if v.Description != "" {
 					fmt.Fprintf(out, "\n%s\n", v.Description)
@@ -396,8 +409,9 @@ func href(kind string, id int) map[string]string {
 
 func (a *app) addWPFieldFlags(cmd *cobra.Command) {
 	cmd.Flags().StringP("status", "s", "", "status ID or name")
-	cmd.Flags().String("start", "", "start date (YYYY-MM-DD, today, yesterday)")
-	cmd.Flags().String("due", "", "finish date (YYYY-MM-DD, today, yesterday)")
+	cmd.Flags().String("start", "", "start date (YYYY-MM-DD, today, yesterday, or none to leave it empty)")
+	cmd.Flags().String("due", "", "finish date (YYYY-MM-DD, today, yesterday, or none to leave it empty)")
+	cmd.Flags().String("estimate", "", "estimated work: 8, 1h30m or 45m, or none to leave it empty")
 	cmd.Flags().StringP("description", "d", "", "description in markdown, replaces the old one")
 	cmd.Flags().StringP("description-file", "F", "", `read the description from a file, "-" for stdin`)
 	cmd.MarkFlagsMutuallyExclusive("description", "description-file")
@@ -430,6 +444,9 @@ func autoDate(status string, w api.WorkPackage) string {
 	return ""
 }
 
+// maxEstimate is in hours. It only catches typing errors.
+const maxEstimate = 10000
+
 // wpFields turns the field flags into a request body and its preview. cur is the
 // zero value when creating.
 func (a *app) wpFields(cmd *cobra.Command, c *api.Client, cur api.WorkPackage, body, links map[string]any) ([]change, error) {
@@ -453,6 +470,12 @@ func (a *app) wpFields(cmd *cobra.Command, c *api.Client, cur api.WorkPackage, b
 			continue
 		}
 		v, _ := cmd.Flags().GetString(d.flag)
+		if v == "none" {
+			// A nil value clears the date and also counts as set for autoDate.
+			body[d.field] = nil
+			changes = append(changes, change{d.flag + " date", d.old, v})
+			continue
+		}
 		v, err := a.parseDate(v)
 		if err != nil {
 			return nil, err
@@ -467,6 +490,24 @@ func (a *app) wpFields(cmd *cobra.Command, c *api.Client, cur api.WorkPackage, b
 			label := map[string]string{"startDate": "start date", "dueDate": "due date"}[field]
 			changes = append(changes, change{label + " (auto)", "", today})
 		}
+	}
+	if cmd.Flags().Changed("estimate") {
+		v, _ := cmd.Flags().GetString("estimate")
+		old := ""
+		if h := row(cur).Estimate; h != 0 {
+			old = fmt.Sprintf("%.2fh", h)
+		}
+		if v == "none" {
+			body["estimatedTime"] = nil
+		} else {
+			m, err := parseHours(v, maxEstimate)
+			if err != nil {
+				return nil, err
+			}
+			body["estimatedTime"] = isoDuration(m)
+			v = fmt.Sprintf("%.2fh", float64(m)/60)
+		}
+		changes = append(changes, change{"estimate", old, v})
 	}
 	text, ok, err := kit.Text(cmd, a.in, "description", "description-file")
 	if err != nil {
@@ -583,10 +624,28 @@ func (a *app) wpCreateCmd() *cobra.Command {
 	return cmd
 }
 
+// assigneeNote says whose work package w is, and stands out when it is a
+// colleague's.
+func assigneeNote(ctx context.Context, c *api.Client, w api.WorkPackage) (string, error) {
+	who := w.Links.Assignee
+	if who.Href == "" {
+		return "unassigned", nil
+	}
+	var me api.User
+	if err := c.Get(ctx, "/users/me", &me); err != nil {
+		return "", err
+	}
+	note := "assignee: " + who.Title
+	if who.ID() != me.ID {
+		note += ", NOT YOU"
+	}
+	return note, nil
+}
+
 func (a *app) wpUpdateCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "update <id>",
-		Short: "Change status, dates, subject or description",
+		Short: "Change status, dates, estimate, subject or description",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
@@ -629,7 +688,11 @@ func (a *app) wpUpdateCmd() *cobra.Command {
 			if err := invalid(msgs); err != nil {
 				return err
 			}
-			if err := a.confirm(fmt.Sprintf("Update #%d %s", id, cur.Subject), changes); err != nil {
+			owner, err := assigneeNote(ctx, c, cur)
+			if err != nil {
+				return err
+			}
+			if err := a.confirm(fmt.Sprintf("Update #%d %s (%s)", id, cur.Subject, owner), changes); err != nil {
 				return err
 			}
 			var w api.WorkPackage
