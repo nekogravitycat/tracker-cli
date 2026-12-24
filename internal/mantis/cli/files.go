@@ -14,7 +14,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/nekogravitycat/mantis-cli/internal/mantis"
+	mantis "github.com/nekogravitycat/tracker-cli/internal/mantis/api"
 )
 
 // readText returns a text given inline or as a file, where "-" means stdin.

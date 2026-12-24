@@ -1,5 +1,8 @@
+/mantis
+/mantis.exe
 /opj
 /opj.exe
+/attachments/
 /dist/
 *.test
 *.out

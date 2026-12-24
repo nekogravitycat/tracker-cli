@@ -4,7 +4,7 @@ package main
 import (
 	"os"
 
-	"github.com/nekogravitycat/mantis-cli/internal/cli"
+	"github.com/nekogravitycat/tracker-cli/internal/mantis/cli"
 )
 
 func main() {

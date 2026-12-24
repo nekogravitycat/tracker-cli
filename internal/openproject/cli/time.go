@@ -14,7 +14,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/nekogravitycat/openproject-cli/internal/api"
+	"github.com/nekogravitycat/tracker-cli/internal/openproject/api"
 )
 
 // parseHours accepts decimal hours ("1.5") or a Go duration ("1h30m", "45m")

@@ -4,7 +4,7 @@ package main
 import (
 	"os"
 
-	"github.com/nekogravitycat/openproject-cli/internal/cli"
+	"github.com/nekogravitycat/tracker-cli/internal/openproject/cli"
 )
 
 func main() {

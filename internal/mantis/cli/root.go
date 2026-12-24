@@ -14,8 +14,8 @@ import (
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 
-	"github.com/nekogravitycat/mantis-cli/internal/config"
-	"github.com/nekogravitycat/mantis-cli/internal/mantis"
+	mantis "github.com/nekogravitycat/tracker-cli/internal/mantis/api"
+	"github.com/nekogravitycat/tracker-cli/internal/mantis/config"
 )
 
 // Exit codes.

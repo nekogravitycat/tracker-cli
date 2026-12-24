@@ -7,7 +7,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/nekogravitycat/openproject-cli/internal/api"
+	"github.com/nekogravitycat/tracker-cli/internal/openproject/api"
 )
 
 func statuses(ctx context.Context, c *api.Client) ([]api.Status, error) {

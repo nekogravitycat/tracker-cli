@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nekogravitycat/openproject-cli/internal/api"
+	"github.com/nekogravitycat/tracker-cli/internal/openproject/api"
 )
 
 // fakeServer records write requests, leaving out validation-only form calls.

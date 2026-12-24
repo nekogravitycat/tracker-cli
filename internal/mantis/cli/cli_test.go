@@ -14,7 +14,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nekogravitycat/mantis-cli/internal/config"
+	"github.com/nekogravitycat/tracker-cli/internal/mantis/config"
 )
 
 type request struct {

@@ -1,4 +1,4 @@
-module github.com/nekogravitycat/openproject-cli
+module github.com/nekogravitycat/tracker-cli
 
 go 1.26.0
 

@@ -8,7 +8,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/nekogravitycat/mantis-cli/internal/mantis"
+	mantis "github.com/nekogravitycat/tracker-cli/internal/mantis/api"
 )
 
 func (a *app) projectCommand() *cobra.Command {

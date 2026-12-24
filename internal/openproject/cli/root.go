@@ -17,8 +17,8 @@ import (
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 
-	"github.com/nekogravitycat/openproject-cli/internal/api"
-	"github.com/nekogravitycat/openproject-cli/internal/config"
+	"github.com/nekogravitycat/tracker-cli/internal/openproject/api"
+	"github.com/nekogravitycat/tracker-cli/internal/openproject/config"
 )
 
 // Exit codes are part of the interface that scripts and agents rely on.

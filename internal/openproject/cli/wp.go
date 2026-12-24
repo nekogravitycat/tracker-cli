@@ -12,7 +12,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/nekogravitycat/openproject-cli/internal/api"
+	"github.com/nekogravitycat/tracker-cli/internal/openproject/api"
 )
 
 // wpRow is the compact form of a work package used in output.
