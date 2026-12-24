@@ -1,0 +1,5 @@
+/opj
+/opj.exe
+/dist/
+*.test
+*.out
