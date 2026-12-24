@@ -211,7 +211,7 @@ func activity(query string, schema json.RawMessage) (api.Named, error) {
 	if err := json.Unmarshal(schema, &s); err != nil {
 		return api.Named{}, fmt.Errorf("read activities: %w", err)
 	}
-	return match("activity", query, s.Activity.Embedded.AllowedValues, func(n api.Named) (int, string) { return n.ID, n.Name })
+	return kit.Match("activity", query, s.Activity.Embedded.AllowedValues, func(n api.Named) (int, string) { return n.ID, n.Name })
 }
 
 // validateTime runs the server-side check, adding the activity link first when

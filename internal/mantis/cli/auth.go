@@ -19,7 +19,7 @@ func (a *app) loginCommand() *cobra.Command {
 			"Create the token in Mantis under My Account > API Tokens.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			serverURL, err := config.URL(a.url)
+			serverURL, err := config.URL(a.URL)
 			if err != nil {
 				return err
 			}
@@ -49,7 +49,7 @@ func (a *app) logoutCommand() *cobra.Command {
 		Short: "Remove the saved API token",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			serverURL, err := config.URL(a.url)
+			serverURL, err := config.URL(a.URL)
 			if err != nil {
 				return err
 			}
@@ -76,7 +76,7 @@ func (a *app) whoamiCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if a.asJSON {
+			if a.JSON {
 				return kit.PrintJSON(cmd.OutOrStdout(), map[string]any{"user": user, "server_version": client.ServerVersion})
 			}
 			access := ""

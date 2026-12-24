@@ -3,13 +3,11 @@ package cli
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"github.com/nekogravitycat/tracker-cli/internal/kit"
 	"io"
 	"os"
 	"os/signal"
-	"strconv"
 	"strings"
 	"time"
 
@@ -19,17 +17,8 @@ import (
 	"github.com/nekogravitycat/tracker-cli/internal/openproject/config"
 )
 
-// Exit codes are part of the interface that scripts and agents rely on.
-const (
-	exitError        = 1
-	exitNotConfirmed = 3
-)
-
-var errNotConfirmed = errors.New("not confirmed, nothing was changed")
-
 type app struct {
-	json bool
-	yes  bool
+	kit.Options
 
 	in  io.Reader
 	out io.Writer
@@ -41,20 +30,21 @@ type app struct {
 }
 
 func newApp() *app {
-	return &app{
+	a := &app{
 		in:          os.Stdin,
 		out:         os.Stdout,
 		err:         os.Stderr,
 		interactive: kit.Interactive,
 		now:         time.Now,
-		client: func() (*api.Client, error) {
-			cred, err := config.Load()
-			if err != nil {
-				return nil, err
-			}
-			return api.New(cred.Host, cred.Token), nil
-		},
 	}
+	a.client = func() (*api.Client, error) {
+		cred, err := config.Load(a.URL)
+		if err != nil {
+			return nil, err
+		}
+		return api.New(cred.Host, cred.Token), nil
+	}
+	return a
 }
 
 // Execute runs the CLI and returns the process exit code.
@@ -62,17 +52,10 @@ func Execute() int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	a := newApp()
-	err := a.root().ExecuteContext(ctx)
-	switch {
-	case err == nil:
-		return 0
-	case errors.Is(err, errNotConfirmed):
-		fmt.Fprintln(a.err, err)
-		return exitNotConfirmed
-	default:
-		fmt.Fprintln(a.err, "Error:", kit.Clean(err.Error()))
-		return exitError
+	if err := a.root().ExecuteContext(ctx); err != nil {
+		return kit.Report(a.err, err)
 	}
+	return 0
 }
 
 func (a *app) root() *cobra.Command {
@@ -82,8 +65,7 @@ func (a *app) root() *cobra.Command {
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}
-	root.PersistentFlags().BoolVar(&a.json, "json", false, "print JSON")
-	root.PersistentFlags().BoolVarP(&a.yes, "yes", "y", false, "write without asking for confirmation")
+	a.Register(root, "OpenProject URL (overrides "+config.EnvHost+" and the config file)")
 	root.SetOut(a.out)
 	root.SetErr(a.err)
 	root.AddCommand(a.loginCmd(), a.logoutCmd(), a.whoamiCmd(), a.wpCmd(), a.timeCmd(), a.attachCmd(), a.checkCmd())
@@ -97,30 +79,17 @@ type change struct {
 	old, new string
 }
 
-// confirm prints what is about to be written and asks for approval. Without a
-// terminal it refuses unless --yes was given.
+// confirm shows the changes and asks for approval.
 func (a *app) confirm(title string, changes []change) error {
-	w := kit.CleanWriter(a.err)
-	fmt.Fprintln(w, title)
+	preview := title
 	for _, c := range changes {
-		switch {
-		case c.old == "":
-			fmt.Fprintf(w, "  %s: %s\n", c.field, indent(c.new))
-		default:
-			fmt.Fprintf(w, "  %s: %s -> %s\n", c.field, indent(c.old), indent(c.new))
+		if c.old == "" {
+			preview += fmt.Sprintf("\n  %s: %s", c.field, indent(c.new))
+		} else {
+			preview += fmt.Sprintf("\n  %s: %s -> %s", c.field, indent(c.old), indent(c.new))
 		}
 	}
-	if a.yes {
-		return nil
-	}
-	if !a.interactive() {
-		fmt.Fprintln(w, "Re-run with --yes to apply.")
-		return errNotConfirmed
-	}
-	if !kit.Ask(a.in, w, "Apply?") {
-		return errNotConfirmed
-	}
-	return nil
+	return kit.Confirm(a.in, a.err, preview, a.Yes, a.interactive())
 }
 
 func indent(s string) string {
@@ -129,26 +98,11 @@ func indent(s string) string {
 
 // print writes v as JSON with --json, and otherwise calls text.
 func (a *app) print(v any, text func(w io.Writer)) error {
-	if a.json {
+	if a.JSON {
 		return kit.PrintJSON(a.out, v)
 	}
 	text(kit.CleanWriter(a.out))
 	return nil
-}
-
-// readText returns the value of a text flag or the content of its file flag.
-// ok is false when neither was given.
-func (a *app) readText(cmd *cobra.Command, flag, fileFlag string) (string, bool, error) {
-	if cmd.Flags().Changed(fileFlag) {
-		p, _ := cmd.Flags().GetString(fileFlag)
-		s, err := kit.ReadSource(a.in, p)
-		return strings.TrimRight(s, "\r\n"), true, err
-	}
-	if cmd.Flags().Changed(flag) {
-		s, _ := cmd.Flags().GetString(flag)
-		return s, true, nil
-	}
-	return "", false, nil
 }
 
 func (a *app) today() string { return a.now().Format(time.DateOnly) }
@@ -165,33 +119,6 @@ func (a *app) parseDate(s string) (string, error) {
 		return "", fmt.Errorf("invalid date %q, use YYYY-MM-DD, today or yesterday", s)
 	}
 	return s, nil
-}
-
-// match resolves a user-supplied ID or name. An exact name wins over a
-// substring, and an ambiguous substring is an error.
-func match[T any](kind, query string, items []T, key func(T) (int, string)) (T, error) {
-	var zero T
-	var partial []T
-	var names, hits []string
-	for _, it := range items {
-		id, name := key(it)
-		names = append(names, name)
-		if strconv.Itoa(id) == query || strings.EqualFold(name, query) {
-			return it, nil
-		}
-		if query != "" && strings.Contains(strings.ToLower(name), strings.ToLower(query)) {
-			partial = append(partial, it)
-			hits = append(hits, name)
-		}
-	}
-	switch len(partial) {
-	case 1:
-		return partial[0], nil
-	case 0:
-		return zero, fmt.Errorf("unknown %s %q, available: %s", kind, query, strings.Join(names, ", "))
-	default:
-		return zero, fmt.Errorf("ambiguous %s %q: %s", kind, query, strings.Join(hits, ", "))
-	}
 }
 
 func invalid(msgs []string) error {

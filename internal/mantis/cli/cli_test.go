@@ -10,10 +10,12 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/nekogravitycat/tracker-cli/internal/kit"
 	"github.com/nekogravitycat/tracker-cli/internal/mantis/config"
 )
 
@@ -54,15 +56,15 @@ func TestWritesNeedYes(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, args := range map[string][]string{
-		"note":   {"issue", "note", "add", "7", "--text", "hi"},
+		"note":   {"issue", "comment", "7", "-m", "hi"},
 		"update": {"issue", "update", "7", "--status", "resolved"},
-		"attach": {"issue", "attach", "7", file},
+		"attach": {"attach", "add", "7", file},
 		"create": {"issue", "create", "--project", "1", "--category", "General", "--summary", "s", "--description", "d"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, seen, err := run(t, oneIssue, args...)
-			if !errors.Is(err, errNotConfirmed) {
-				t.Fatalf("err = %v, want errNotConfirmed", err)
+			if !errors.Is(err, kit.ErrNotConfirmed) {
+				t.Fatalf("err = %v, want ErrNotConfirmed", err)
 			}
 			for _, r := range seen {
 				if r.method != http.MethodGet {
@@ -74,7 +76,7 @@ func TestWritesNeedYes(t *testing.T) {
 }
 
 func TestAddNote(t *testing.T) {
-	_, seen, err := run(t, oneIssue, "issue", "note", "add", "7", "--text", "hi", "--private", "--yes")
+	_, seen, err := run(t, oneIssue, "issue", "comment", "7", "-m", "hi", "--private", "-y")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +115,7 @@ func TestListFiltersAcrossPages(t *testing.T) {
 		}
 		fmt.Fprintf(w, `{"issues":[%s]}`, strings.Join(issues, ","))
 	}
-	out, seen, err := run(t, handler, "issue", "list", "--unresolved", "--json")
+	out, seen, err := run(t, handler, "issue", "list", "-a", "any", "--json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,14 +133,14 @@ func TestDownloadStaysInDirectory(t *testing.T) {
 		fmt.Fprint(w, `{"files":[{"id":3,"filename":"../../evil:name.txt","content":"aGk="}]}`)
 	}
 	dir := t.TempDir()
-	if _, _, err := run(t, handler, "issue", "download", "7", "--dir", dir); err != nil {
+	if _, _, err := run(t, handler, "attach", "get", "7", "--dir", dir); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(filepath.Join(dir, "3-.._.._evil_name.txt"))
 	if err != nil || string(data) != "hi" {
 		t.Fatalf("data = %q, err = %v", data, err)
 	}
-	if _, _, err := run(t, handler, "issue", "download", "7", "--dir", dir); err == nil {
+	if _, _, err := run(t, handler, "attach", "get", "7", "--dir", dir); err == nil {
 		t.Fatal("expected a refusal to overwrite")
 	}
 }
@@ -162,5 +164,44 @@ func TestNormalizeURL(t *testing.T) {
 	}
 	if _, err := config.NormalizeURL("http://mantis.example.com"); err == nil {
 		t.Fatal("plain http must be refused for remote hosts")
+	}
+}
+
+func TestListDefaultsToMyUnresolved(t *testing.T) {
+	handler := func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/rest/users/me" {
+			fmt.Fprint(w, `{"id":1,"name":"me.user"}`)
+			return
+		}
+		if r.URL.Query().Get("filter_id") == "assigned" {
+			fmt.Fprint(w, `{"issues":[{"id":1,"status":{"name":"new"}}]}`)
+			return
+		}
+		fmt.Fprint(w, `{"issues":[{"id":2,"status":{"name":"closed"},"handler":{"name":"me.user"}},`+
+			`{"id":3,"status":{"name":"closed"},"handler":{"name":"other"}}]}`)
+	}
+	for _, tc := range []struct {
+		args []string
+		want []int
+	}{
+		{nil, []int{1}},
+		{[]string{"-s", "closed"}, []int{2}},
+		{[]string{"-s", "closed", "-a", "any"}, []int{2, 3}},
+	} {
+		out, _, err := run(t, handler, append([]string{"issue", "list", "--json"}, tc.args...)...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var issues []struct{ ID int }
+		if err := json.Unmarshal([]byte(out), &issues); err != nil {
+			t.Fatal(err)
+		}
+		var got []int
+		for _, i := range issues {
+			got = append(got, i.ID)
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("list %v = %v, want %v", tc.args, got, tc.want)
+		}
 	}
 }

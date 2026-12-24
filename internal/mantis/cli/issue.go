@@ -17,18 +17,20 @@ import (
 func (a *app) issueCommand() *cobra.Command {
 	cmd := &cobra.Command{Use: "issue", Short: "Read and change issues"}
 	cmd.AddCommand(
-		a.issueListCommand(), a.issueGetCommand(), a.issueDownloadCommand(),
-		a.issueNoteCommand(), a.issueUpdateCommand(), a.issueCreateCommand(), a.issueAttachCommand(),
+		a.issueListCommand(), a.issueSearchCommand(), a.issueShowCommand(),
+		a.issueCommentCommand(), a.issueUpdateCommand(), a.issueCreateCommand(),
 	)
 	return cmd
 }
 
 type listQuery struct {
-	options    mantis.ListOptions
-	statuses   []string
-	unresolved bool
-	search     string
-	limit      int
+	options mantis.ListOptions
+	// assignee is "any", "none" or a username.
+	assignee string
+	// statuses holds "open", "closed", "all" or status names.
+	statuses []string
+	search   string
+	limit    int
 }
 
 const pageSize = 50
@@ -72,14 +74,21 @@ func collectIssues(ctx context.Context, client *mantis.Client, q listQuery) ([]m
 }
 
 func matches(issue mantis.Issue, q listQuery) bool {
+	handler := ""
+	if issue.Handler != nil {
+		handler = issue.Handler.Name
+	}
+	switch {
+	case q.assignee == "none" && handler != "":
+		return false
+	case q.assignee != "" && q.assignee != "any" && q.assignee != "none" && !strings.EqualFold(q.assignee, handler):
+		return false
+	}
 	status := ""
 	if issue.Status != nil {
 		status = issue.Status.Name
 	}
-	if q.unresolved && (status == "resolved" || status == "closed") {
-		return false
-	}
-	if len(q.statuses) > 0 && !slices.ContainsFunc(q.statuses, func(s string) bool { return strings.EqualFold(s, status) }) {
+	if !statusMatches(status, q.statuses) {
 		return false
 	}
 	if q.search == "" {
@@ -93,58 +102,130 @@ func matches(issue mantis.Issue, q listQuery) bool {
 	return slices.ContainsFunc(texts, func(t string) bool { return strings.Contains(strings.ToLower(t), needle) })
 }
 
+func statusMatches(status string, wanted []string) bool {
+	done := status == "resolved" || status == "closed"
+	return len(wanted) == 0 || slices.ContainsFunc(wanted, func(w string) bool {
+		switch w {
+		case "all":
+			return true
+		case "open":
+			return !done
+		case "closed":
+			return done
+		}
+		return strings.EqualFold(w, status)
+	})
+}
+
+// addQueryFlags registers the filters shared by 'list' and 'search'.
+func addQueryFlags(cmd *cobra.Command, q *listQuery, project *string, assignee, status string) {
+	f := cmd.Flags()
+	f.StringVarP(&q.assignee, "assignee", "a", assignee, `"me", a username, "none" or "any"`)
+	f.StringVarP(project, "project", "p", "", "project ID or name")
+	f.StringSliceVarP(&q.statuses, "status", "s", []string{status}, `"open", "closed" (includes resolved), "all", or status names`)
+	f.IntVar(&q.limit, "limit", 30, "maximum number of results, 0 for no limit")
+}
+
+// runQuery completes the query with what needs the server and prints the result.
+func (a *app) runQuery(cmd *cobra.Command, q listQuery, project string) error {
+	client, err := a.client()
+	if err != nil {
+		return err
+	}
+	if project != "" {
+		p, err := resolveProject(cmd.Context(), client, project)
+		if err != nil {
+			return err
+		}
+		q.options.ProjectID = p.ID
+	}
+	if q.assignee == "me" {
+		// The server's "assigned" filter means mine and unresolved.
+		if q.options.Filter == "" && slices.Equal(q.statuses, []string{"open"}) {
+			q.options.Filter, q.assignee = "assigned", "any"
+		} else if q.assignee, err = resolveUser(cmd.Context(), client, q.assignee); err != nil {
+			return err
+		}
+	}
+	issues, err := collectIssues(cmd.Context(), client, q)
+	if err != nil {
+		return err
+	}
+	if a.JSON {
+		return kit.PrintJSON(cmd.OutOrStdout(), issues)
+	}
+	for _, i := range issues {
+		fmt.Fprintf(human(cmd), "%7d  %-12s %-14s %s  [%s]\n",
+			i.ID, name(i.Status), name(i.Handler), i.Summary, name(i.Project))
+	}
+	if len(issues) == 0 {
+		fmt.Fprintln(cmd.ErrOrStderr(), "no matching issues")
+	} else if len(issues) == q.limit {
+		fmt.Fprintf(cmd.ErrOrStderr(), "showing the first %d; use --limit 0 for all\n", q.limit)
+	}
+	return nil
+}
+
+// resolveUser turns "me" into the account's username.
+func resolveUser(ctx context.Context, client *mantis.Client, value string) (string, error) {
+	if value != "me" {
+		return value, nil
+	}
+	user, err := client.Me(ctx)
+	if err != nil {
+		return "", err
+	}
+	return user.Name, nil
+}
+
 func (a *app) issueListCommand() *cobra.Command {
 	var q listQuery
 	var project string
 	cmd := &cobra.Command{
 		Use:   "list",
-		Short: "List or search issues",
-		Example: "  mantis issue list --filter assigned\n" +
-			"  mantis issue list --project \"My Project\" --unresolved\n" +
-			"  mantis issue list --search timeout --limit 0",
+		Short: "List issues (default: unresolved ones assigned to you)",
+		Example: "  mantis issue list\n" +
+			"  mantis issue list -a any -p \"My Project\"\n" +
+			"  mantis issue list --filter reported",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			client, err := a.client()
-			if err != nil {
-				return err
-			}
-			if project != "" {
-				if q.options.ProjectID, err = resolveProject(cmd.Context(), client, project); err != nil {
-					return err
+			// A server filter is a selection of its own, so the defaults that
+			// would narrow it further are dropped.
+			if q.options.Filter != "" {
+				if !cmd.Flags().Changed("assignee") {
+					q.assignee = "any"
+				}
+				if !cmd.Flags().Changed("status") {
+					q.statuses = []string{"all"}
 				}
 			}
-			issues, err := collectIssues(cmd.Context(), client, q)
-			if err != nil {
-				return err
-			}
-			if a.asJSON {
-				return kit.PrintJSON(cmd.OutOrStdout(), issues)
-			}
-			for _, i := range issues {
-				fmt.Fprintf(human(cmd), "%7d  %-12s %-14s %s  [%s]\n",
-					i.ID, name(i.Status), kit.Clean(name(i.Handler)), kit.Clean(i.Summary), kit.Clean(name(i.Project)))
-			}
-			if len(issues) == 0 {
-				fmt.Fprintln(cmd.ErrOrStderr(), "no matching issues")
-			} else if len(issues) == q.limit {
-				fmt.Fprintf(cmd.ErrOrStderr(), "showing the first %d; use --limit 0 for all\n", q.limit)
-			}
-			return nil
+			return a.runQuery(cmd, q, project)
 		},
 	}
-	f := cmd.Flags()
-	f.StringVar(&project, "project", "", "project name or ID")
-	f.StringVar(&q.options.Filter, "filter", "", "server filter: assigned (to me, unresolved), reported, monitored, unassigned, or a saved filter ID")
-	f.StringSliceVar(&q.statuses, "status", nil, "keep only these statuses (e.g. new,assigned)")
-	f.BoolVar(&q.unresolved, "unresolved", false, "hide resolved and closed issues")
-	f.StringVar(&q.search, "search", "", "keep issues whose text or notes contain this (scans page by page)")
-	f.IntVar(&q.limit, "limit", 30, "maximum number of results, 0 for no limit")
+	addQueryFlags(cmd, &q, &project, "me", "open")
+	cmd.Flags().StringVar(&q.options.Filter, "filter", "", "server filter: reported, monitored, unassigned, or a saved filter ID")
 	return cmd
 }
 
-func (a *app) issueGetCommand() *cobra.Command {
+func (a *app) issueSearchCommand() *cobra.Command {
+	var q listQuery
+	var project string
+	cmd := &cobra.Command{
+		Use:   "search <words>...",
+		Short: "Search issue text and notes, anyone's and in any status",
+		Args:  cobra.MinimumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			q.search = strings.Join(args, " ")
+			return a.runQuery(cmd, q, project)
+		},
+	}
+	addQueryFlags(cmd, &q, &project, "any", "all")
+	return cmd
+}
+
+func (a *app) issueShowCommand() *cobra.Command {
 	return &cobra.Command{
-		Use:   "get <id>",
+		Use:   "show <id>",
 		Short: "Show one issue with its notes and attachment list",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -160,7 +241,7 @@ func (a *app) issueGetCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if a.asJSON {
+			if a.JSON {
 				return kit.PrintJSON(cmd.OutOrStdout(), issue)
 			}
 			printIssue(cmd.OutOrStdout(), issue)
@@ -220,7 +301,7 @@ func (c *changes) register(cmd *cobra.Command) {
 	f := cmd.Flags()
 	f.StringVar(&c.priority, "priority", "", "priority name (e.g. normal, high)")
 	f.StringVar(&c.severity, "severity", "", "severity name (e.g. minor, major)")
-	f.StringVar(&c.assign, "assign", "", "username of the handler")
+	f.StringVarP(&c.assign, "assignee", "a", "", `"me" or the username of the handler`)
 }
 
 // apply adds the non-empty values to a request body and describes them.
@@ -250,15 +331,20 @@ func (a *app) issueUpdateCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			body := map[string]any{}
-			lines := c.apply(body)
-			if len(lines) == 0 {
-				return errors.New("nothing to change: give at least one of --status, --resolution, --assign, --priority, --severity")
+			if c == (changes{}) {
+				return errors.New("nothing to change: give at least one of --status, --resolution, --assignee, --priority, --severity")
 			}
 			client, err := a.client()
 			if err != nil {
 				return err
 			}
+			if c.assign != "" {
+				if c.assign, err = resolveUser(cmd.Context(), client, c.assign); err != nil {
+					return err
+				}
+			}
+			body := map[string]any{}
+			lines := c.apply(body)
 			issue, err := client.Issue(cmd.Context(), id)
 			if err != nil {
 				return err
@@ -277,7 +363,7 @@ func (a *app) issueUpdateCommand() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("the update was sent, but reading it back failed: %w", err)
 			}
-			if a.asJSON {
+			if a.JSON {
 				return kit.PrintJSON(cmd.OutOrStdout(), after)
 			}
 			fmt.Fprintf(human(cmd), "#%d is now: status %s (%s), handler %s, priority %s, severity %s\n",
@@ -285,30 +371,29 @@ func (a *app) issueUpdateCommand() *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&c.status, "status", "", "status name (e.g. assigned, resolved, closed)")
+	cmd.Flags().StringVarP(&c.status, "status", "s", "", "status name (e.g. assigned, resolved, closed)")
 	cmd.Flags().StringVar(&c.resolution, "resolution", "", "resolution name (e.g. fixed, \"not fixable\")")
 	c.register(cmd)
-	a.addYes(cmd)
 	return cmd
 }
 
 func (a *app) issueCreateCommand() *cobra.Command {
 	var (
-		c                           changes
-		project, category, summary  string
-		description, descriptionSrc string
-		steps                       string
-		attach                      []string
+		c                          changes
+		project, category, summary string
+		steps                      string
+		attach                     []string
 	)
 	cmd := &cobra.Command{
 		Use:   "create",
 		Short: "Report a new issue",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			text, err := readText(cmd, "description", description, descriptionSrc)
+			text, _, err := kit.Text(cmd, cmd.InOrStdin(), "description", "description-file")
 			if err != nil {
 				return err
 			}
+			text = strings.TrimSpace(text)
 			if project == "" || category == "" || strings.TrimSpace(summary) == "" || text == "" {
 				return errors.New("--project, --category, --summary and a description are required")
 			}
@@ -320,12 +405,17 @@ func (a *app) issueCreateCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			projectID, err := resolveProject(cmd.Context(), client, project)
+			target, err := resolveProject(cmd.Context(), client, project)
 			if err != nil {
 				return err
 			}
+			if c.assign != "" {
+				if c.assign, err = resolveUser(cmd.Context(), client, c.assign); err != nil {
+					return err
+				}
+			}
 			body := map[string]any{
-				"project":     mantis.Ref{ID: projectID},
+				"project":     mantis.Ref{ID: target.ID},
 				"category":    mantis.Ref{Name: category},
 				"summary":     summary,
 				"description": text,
@@ -341,7 +431,7 @@ func (a *app) issueCreateCommand() *cobra.Command {
 				body["files"] = files
 			}
 			preview := fmt.Sprintf("Create an issue in %s / %s\n  summary: %s\n  description:\n%s\n%s%s",
-				project, category, summary, text, strings.Join(lines, "\n"), listing)
+				target.Name, category, summary, text, strings.Join(lines, "\n"), listing)
 			if err := a.confirm(cmd, preview); err != nil {
 				return err
 			}
@@ -349,7 +439,7 @@ func (a *app) issueCreateCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if a.asJSON {
+			if a.JSON {
 				return kit.PrintJSON(cmd.OutOrStdout(), issue)
 			}
 			fmt.Fprintf(human(cmd), "Created #%d\n", issue.ID)
@@ -357,14 +447,73 @@ func (a *app) issueCreateCommand() *cobra.Command {
 		},
 	}
 	f := cmd.Flags()
-	f.StringVar(&project, "project", "", "project name or ID (required)")
+	f.StringVarP(&project, "project", "p", "", "project name or ID (required)")
 	f.StringVar(&category, "category", "", "category name (required)")
 	f.StringVar(&summary, "summary", "", "one-line summary (required)")
-	f.StringVar(&description, "description", "", "description text")
-	f.StringVar(&descriptionSrc, "description-file", "", "read the description from a file, or - for stdin")
+	f.StringP("description", "d", "", "description text")
+	f.StringP("description-file", "F", "", "read the description from a file, or - for stdin")
 	f.StringVar(&steps, "steps", "", "steps to reproduce")
 	f.StringArrayVar(&attach, "attach", nil, "file to attach (repeatable)")
+	cmd.MarkFlagsMutuallyExclusive("description", "description-file")
 	c.register(cmd)
-	a.addYes(cmd)
+	return cmd
+}
+
+func (a *app) issueCommentCommand() *cobra.Command {
+	var private bool
+	var attach []string
+	cmd := &cobra.Command{
+		Use:     "comment <id>",
+		Short:   "Add a comment (a Mantis note) to an issue",
+		Example: "  mantis issue comment 123 -m \"Fixed in build 42\"",
+		Args:    cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			id, err := kit.ParseID(args[0])
+			if err != nil {
+				return err
+			}
+			body, _, err := kit.Text(cmd, cmd.InOrStdin(), "message", "file")
+			if err != nil {
+				return err
+			}
+			if body = strings.TrimSpace(body); body == "" {
+				return errors.New("the comment is empty: use --message or --file")
+			}
+			files, listing, err := readUploads(attach)
+			if err != nil {
+				return err
+			}
+			client, err := a.client()
+			if err != nil {
+				return err
+			}
+			issue, err := client.Issue(cmd.Context(), id)
+			if err != nil {
+				return err
+			}
+			visibility := "public"
+			if private {
+				visibility = "private"
+			}
+			preview := fmt.Sprintf("Add a %s comment to #%d %s\n---\n%s\n---%s", visibility, id, issue.Summary, body, listing)
+			if err := a.confirm(cmd, preview); err != nil {
+				return err
+			}
+			noteID, err := client.AddNote(cmd.Context(), id, mantis.NewNote{Text: body, Private: private, Files: files})
+			if err != nil {
+				return err
+			}
+			if a.JSON {
+				return kit.PrintJSON(cmd.OutOrStdout(), map[string]int{"issue_id": id, "note_id": noteID})
+			}
+			fmt.Fprintf(human(cmd), "Added comment %d to #%d\n", noteID, id)
+			return nil
+		},
+	}
+	cmd.Flags().StringP("message", "m", "", "comment text")
+	cmd.Flags().StringP("file", "F", "", `read the comment from a file, "-" for stdin`)
+	cmd.Flags().BoolVar(&private, "private", false, "make the comment private")
+	cmd.Flags().StringArrayVar(&attach, "attach", nil, "file to attach to the comment (repeatable)")
+	cmd.MarkFlagsMutuallyExclusive("message", "file")
 	return cmd
 }

@@ -14,19 +14,19 @@ import (
 )
 
 func (a *app) loginCmd() *cobra.Command {
-	var host string
 	var insecure, tokenStdin bool
 	cmd := &cobra.Command{
 		Use:   "login",
 		Short: "Store the instance URL and your API token",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			host := a.URL
 			if host == "" {
 				host = os.Getenv(config.EnvHost)
 			}
 			if host == "" {
 				if !a.interactive() {
-					return errors.New("--host is required without a terminal")
+					return errors.New("--url is required without a terminal")
 				}
 				fmt.Fprint(a.err, "OpenProject URL: ")
 				if _, err := fmt.Fscanln(a.in, &host); err != nil {
@@ -54,7 +54,6 @@ func (a *app) loginCmd() *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&host, "host", "", "instance URL")
 	cmd.Flags().BoolVar(&tokenStdin, "token-stdin", false, "read the token from stdin")
 	cmd.Flags().BoolVar(&insecure, "insecure-storage", false, "store the token in a plain-text file instead of the OS keychain")
 	return cmd
@@ -66,7 +65,7 @@ func (a *app) logoutCmd() *cobra.Command {
 		Short: "Remove the stored token",
 		Args:  cobra.NoArgs,
 		RunE: func(*cobra.Command, []string) error {
-			warning, err := config.Delete()
+			warning, err := config.Delete(a.URL)
 			if err != nil {
 				return err
 			}
@@ -85,7 +84,7 @@ func (a *app) whoamiCmd() *cobra.Command {
 		Short: "Show the current user and instance",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			cred, err := config.Load()
+			cred, err := config.Load(a.URL)
 			if err != nil {
 				return err
 			}

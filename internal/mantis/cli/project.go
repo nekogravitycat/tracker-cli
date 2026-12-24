@@ -27,7 +27,7 @@ func (a *app) projectCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if a.asJSON {
+			if a.JSON {
 				return kit.PrintJSON(cmd.OutOrStdout(), projects)
 			}
 			for _, p := range projects {
@@ -43,19 +43,14 @@ func (a *app) projectCommand() *cobra.Command {
 	return cmd
 }
 
-// resolveProject accepts a project ID or an exact, case-insensitive name.
-func resolveProject(ctx context.Context, client *mantis.Client, value string) (int, error) {
+// resolveProject accepts a project ID, or a name or unambiguous part of one.
+func resolveProject(ctx context.Context, client *mantis.Client, value string) (mantis.Project, error) {
 	if id, err := strconv.Atoi(value); err == nil && id > 0 {
-		return id, nil
+		return mantis.Project{ID: id, Name: value}, nil
 	}
 	projects, err := client.Projects(ctx)
 	if err != nil {
-		return 0, err
+		return mantis.Project{}, err
 	}
-	for _, p := range projects {
-		if strings.EqualFold(p.Name, value) {
-			return p.ID, nil
-		}
-	}
-	return 0, fmt.Errorf("unknown project %q: see 'mantis project list'", value)
+	return kit.Match("project", value, projects, func(p mantis.Project) (int, string) { return p.ID, p.Name })
 }

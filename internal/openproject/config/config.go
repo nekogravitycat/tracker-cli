@@ -47,13 +47,17 @@ func read() (file, error) {
 	return f, err
 }
 
-// Load resolves credentials. Environment variables win over stored values.
-func Load() (Credentials, error) {
+// Load resolves credentials: the URL flag, then environment variables, then
+// stored values.
+func Load(urlFlag string) (Credentials, error) {
 	f, err := read()
 	if err != nil {
 		return Credentials{}, err
 	}
-	host := os.Getenv(EnvHost)
+	host := urlFlag
+	if host == "" {
+		host = os.Getenv(EnvHost)
+	}
 	if host == "" {
 		host = f.Host
 	}
@@ -93,10 +97,20 @@ func Save(host, token string, insecure bool) error {
 
 // Delete removes the stored token and config file. warning is set when the
 // config file is gone but the keychain could not be cleared of an older token.
-func Delete() (warning string, err error) {
+func Delete(urlFlag string) (warning string, err error) {
 	f, err := read()
 	if err != nil {
 		return "", err
+	}
+	// Naming another instance removes only its token.
+	if urlFlag != "" {
+		host, err := NormalizeHost(urlFlag)
+		if err != nil {
+			return "", err
+		}
+		if host != f.Host {
+			return "", kit.DeleteSecret(appName, host)
+		}
 	}
 	// Also in file mode: an earlier login may have left a token in the keychain.
 	if f.Host != "" {

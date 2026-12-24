@@ -2,32 +2,18 @@ package cli
 
 import (
 	"encoding/base64"
-	"errors"
 	"fmt"
-	"github.com/nekogravitycat/tracker-cli/internal/kit"
-	"io/fs"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
 
+	"github.com/nekogravitycat/tracker-cli/internal/kit"
 	mantis "github.com/nekogravitycat/tracker-cli/internal/mantis/api"
 )
-
-// readText returns a text given inline or as a file, where "-" means stdin.
-func readText(cmd *cobra.Command, what, inline, source string) (string, error) {
-	if inline != "" && source != "" {
-		return "", fmt.Errorf("give the %s either inline or as a file, not both", what)
-	}
-	if source == "" {
-		return strings.TrimSpace(inline), nil
-	}
-	data, err := kit.ReadSource(cmd.InOrStdin(), source)
-	return strings.TrimSpace(data), err
-}
 
 // readUploads loads files and returns a listing for the confirmation preview.
 func readUploads(paths []string) ([]mantis.Upload, string, error) {
@@ -60,34 +46,25 @@ func saveFile(dir string, f mantis.Attachment, overwrite bool) (saved, error) {
 	if err != nil {
 		return saved{}, fmt.Errorf("file %d: %w", f.ID, err)
 	}
-	path, err := filepath.Abs(filepath.Join(dir, kit.SafeName(f.ID, f.Filename)))
-	if err != nil {
-		return saved{}, err
-	}
-	flags := os.O_WRONLY | os.O_CREATE | os.O_EXCL
-	if overwrite {
-		flags = os.O_WRONLY | os.O_CREATE | os.O_TRUNC
-	}
-	out, err := os.OpenFile(path, flags, 0o600)
-	if errors.Is(err, fs.ErrExist) {
-		return saved{}, fmt.Errorf("%s already exists: use --overwrite", path)
-	}
-	if err != nil {
-		return saved{}, err
-	}
-	_, err = out.Write(data)
-	if closeErr := out.Close(); err == nil {
-		err = closeErr
-	}
+	path, err := kit.SaveFile(dir, f.ID, f.Filename, overwrite, func(w io.Writer) error {
+		_, err := w.Write(data)
+		return err
+	})
 	return saved{ID: f.ID, Filename: f.Filename, ContentType: f.ContentType, Path: path}, err
 }
 
-func (a *app) issueDownloadCommand() *cobra.Command {
+func (a *app) attachCommand() *cobra.Command {
+	cmd := &cobra.Command{Use: "attach", Short: "Attachments (listed by 'mantis issue show')"}
+	cmd.AddCommand(a.attachAddCommand(), a.attachGetCommand())
+	return cmd
+}
+
+func (a *app) attachGetCommand() *cobra.Command {
 	var dir string
 	var ids []int
 	var overwrite bool
 	cmd := &cobra.Command{
-		Use:   "download <id>",
+		Use:   "get <issue-id>",
 		Short: "Download an issue's attachments, including those on notes",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -106,24 +83,19 @@ func (a *app) issueDownloadCommand() *cobra.Command {
 			if len(ids) > 0 {
 				for _, want := range ids {
 					if !slices.ContainsFunc(files, func(f mantis.Attachment) bool { return f.ID == want }) {
-						return fmt.Errorf("issue %d has no file %d", id, want)
+						return fmt.Errorf("issue %d has no attachment %d", id, want)
 					}
 				}
 				files = slices.DeleteFunc(files, func(f mantis.Attachment) bool { return !slices.Contains(ids, f.ID) })
 			}
 			if dir == "" {
-				dir = filepath.Join(os.TempDir(), "mantis-cli", strconv.Itoa(id))
-				// The default directory is a cache, so a second download of the
-				// same issue simply refreshes it.
+				dir = kit.DownloadDir("mantis-cli", id)
 				overwrite = true
-			}
-			if err := os.MkdirAll(dir, 0o700); err != nil {
-				return err
 			}
 			result := []saved{}
 			for _, f := range files {
 				if f.Content == "" {
-					fmt.Fprintf(cmd.ErrOrStderr(), "skipped file %d (%s): the server has no content for it\n", f.ID, kit.Clean(f.Filename))
+					fmt.Fprintf(cmd.ErrOrStderr(), "skipped attachment %d (%s): the server has no content for it\n", f.ID, kit.Clean(f.Filename))
 					continue
 				}
 				s, err := saveFile(dir, f, overwrite)
@@ -132,11 +104,11 @@ func (a *app) issueDownloadCommand() *cobra.Command {
 				}
 				result = append(result, s)
 			}
-			if a.asJSON {
+			if a.JSON {
 				return kit.PrintJSON(cmd.OutOrStdout(), result)
 			}
 			for _, s := range result {
-				fmt.Fprintln(human(cmd), kit.Clean(s.Path))
+				fmt.Fprintln(human(cmd), s.Path)
 			}
 			if len(files) == 0 {
 				fmt.Fprintln(cmd.ErrOrStderr(), "no attachments")
@@ -145,77 +117,14 @@ func (a *app) issueDownloadCommand() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&dir, "dir", "", "target directory (default: a per-issue folder in the temp directory)")
-	cmd.Flags().IntSliceVar(&ids, "file", nil, "download only these file IDs")
+	cmd.Flags().IntSliceVar(&ids, "id", nil, "download only these attachment IDs")
 	cmd.Flags().BoolVar(&overwrite, "overwrite", false, "replace existing files in --dir")
 	return cmd
 }
 
-func (a *app) issueNoteCommand() *cobra.Command {
-	var text, source string
-	var private bool
-	var attach []string
-	add := &cobra.Command{
-		Use:     "add <id>",
-		Short:   "Add a note to an issue",
-		Example: "  mantis issue note add 123 --text \"Fixed in build 42\"",
-		Args:    cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			id, err := kit.ParseID(args[0])
-			if err != nil {
-				return err
-			}
-			body, err := readText(cmd, "note", text, source)
-			if err != nil {
-				return err
-			}
-			if body == "" {
-				return errors.New("the note is empty: use --text or --file")
-			}
-			files, listing, err := readUploads(attach)
-			if err != nil {
-				return err
-			}
-			client, err := a.client()
-			if err != nil {
-				return err
-			}
-			issue, err := client.Issue(cmd.Context(), id)
-			if err != nil {
-				return err
-			}
-			visibility := "public"
-			if private {
-				visibility = "private"
-			}
-			preview := fmt.Sprintf("Add a %s note to #%d %s\n---\n%s\n---%s", visibility, id, issue.Summary, body, listing)
-			if err := a.confirm(cmd, preview); err != nil {
-				return err
-			}
-			noteID, err := client.AddNote(cmd.Context(), id, mantis.NewNote{Text: body, Private: private, Files: files})
-			if err != nil {
-				return err
-			}
-			if a.asJSON {
-				return kit.PrintJSON(cmd.OutOrStdout(), map[string]int{"issue_id": id, "note_id": noteID})
-			}
-			fmt.Fprintf(human(cmd), "Added note %d to #%d\n", noteID, id)
-			return nil
-		},
-	}
-	add.Flags().StringVar(&text, "text", "", "note text")
-	add.Flags().StringVar(&source, "file", "", "read the note from a file, or - for stdin")
-	add.Flags().BoolVar(&private, "private", false, "make the note private")
-	add.Flags().StringArrayVar(&attach, "attach", nil, "file to attach to the note (repeatable)")
-	a.addYes(add)
-
-	cmd := &cobra.Command{Use: "note", Short: "Work with notes"}
-	cmd.AddCommand(add)
-	return cmd
-}
-
-func (a *app) issueAttachCommand() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "attach <id> <file>...",
+func (a *app) attachAddCommand() *cobra.Command {
+	return &cobra.Command{
+		Use:   "add <issue-id> <file>...",
 		Short: "Upload files to an issue",
 		Args:  cobra.MinimumNArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -241,13 +150,11 @@ func (a *app) issueAttachCommand() *cobra.Command {
 			if err := client.AddFiles(cmd.Context(), id, files); err != nil {
 				return err
 			}
-			if a.asJSON {
+			if a.JSON {
 				return kit.PrintJSON(cmd.OutOrStdout(), map[string]int{"issue_id": id, "uploaded": len(files)})
 			}
 			fmt.Fprintf(human(cmd), "Uploaded %d file(s) to #%d\n", len(files), id)
 			return nil
 		},
 	}
-	a.addYes(cmd)
-	return cmd
 }

@@ -12,9 +12,11 @@ Check the setup with `opj whoami`. If it says you are not logged in, ask the use
 
 ```sh
 opj wp tree --json                   # my open work, nested by parent
-opj wp list -s all --json            # including closed
+opj wp list --json                   # my open work, first 30 (--limit 0 for all)
+opj wp list -s all --limit 0 --json  # including closed
 opj wp search <words> --json
 opj wp show <id> --json
+opj attach get <id>                  # downloads attachments, prints paths
 opj time list --from <date> --json
 opj check --json                     # missing dates, overdue, stale
 ```

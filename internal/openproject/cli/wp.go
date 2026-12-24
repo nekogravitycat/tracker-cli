@@ -120,8 +120,21 @@ func (a *app) wpCmd() *cobra.Command {
 	return cmd
 }
 
+// addLimitFlag registers --limit and returns a function that applies it.
+func (a *app) addLimitFlag(cmd *cobra.Command) func([]api.WorkPackage) []api.WorkPackage {
+	limit := cmd.Flags().Int("limit", 30, "maximum number of results, 0 for no limit")
+	return func(wps []api.WorkPackage) []api.WorkPackage {
+		if *limit <= 0 || len(wps) <= *limit {
+			return wps
+		}
+		fmt.Fprintf(a.err, "showing the first %d; use --limit 0 for all\n", *limit)
+		return wps[:*limit]
+	}
+}
+
 func (a *app) wpListCmd() *cobra.Command {
 	var q wpQuery
+	var limit func([]api.WorkPackage) []api.WorkPackage
 	cmd := &cobra.Command{
 		Use:   "list",
 		Short: "List work packages (default: open ones assigned to you)",
@@ -139,15 +152,17 @@ func (a *app) wpListCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return a.printRows(wps)
+			return a.printRows(limit(wps))
 		},
 	}
+	limit = a.addLimitFlag(cmd)
 	addQueryFlags(cmd, &q, "me", "open")
 	return cmd
 }
 
 func (a *app) wpSearchCmd() *cobra.Command {
 	var q wpQuery
+	var limit func([]api.WorkPackage) []api.WorkPackage
 	cmd := &cobra.Command{
 		Use:   "search <words>...",
 		Short: "Search work packages by subject or ID, anyone's and in any status",
@@ -166,9 +181,10 @@ func (a *app) wpSearchCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return a.printRows(wps)
+			return a.printRows(limit(wps))
 		},
 	}
+	limit = a.addLimitFlag(cmd)
 	addQueryFlags(cmd, &q, "any", "all")
 	return cmd
 }
@@ -452,7 +468,7 @@ func (a *app) wpFields(cmd *cobra.Command, c *api.Client, cur api.WorkPackage, b
 			changes = append(changes, change{label + " (auto)", "", today})
 		}
 	}
-	text, ok, err := a.readText(cmd, "description", "description-file")
+	text, ok, err := kit.Text(cmd, a.in, "description", "description-file")
 	if err != nil {
 		return nil, err
 	}
@@ -639,7 +655,7 @@ func (a *app) wpCommentCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			text, _, err := a.readText(cmd, "message", "file")
+			text, _, err := kit.Text(cmd, a.in, "message", "file")
 			if err != nil {
 				return err
 			}

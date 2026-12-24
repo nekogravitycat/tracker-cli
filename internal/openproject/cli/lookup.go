@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"fmt"
+	"github.com/nekogravitycat/tracker-cli/internal/kit"
 	"io"
 
 	"github.com/spf13/cobra"
@@ -19,7 +20,7 @@ func findStatus(ctx context.Context, c *api.Client, query string) (api.Status, e
 	if err != nil {
 		return api.Status{}, err
 	}
-	return match("status", query, all, func(s api.Status) (int, string) { return s.ID, s.Name })
+	return kit.Match("status", query, all, func(s api.Status) (int, string) { return s.ID, s.Name })
 }
 
 func findNamed(ctx context.Context, c *api.Client, kind, path, query string) (api.Named, error) {
@@ -27,7 +28,7 @@ func findNamed(ctx context.Context, c *api.Client, kind, path, query string) (ap
 	if err != nil {
 		return api.Named{}, err
 	}
-	return match(kind, query, all, func(n api.Named) (int, string) { return n.ID, n.Name })
+	return kit.Match(kind, query, all, func(n api.Named) (int, string) { return n.ID, n.Name })
 }
 
 func (a *app) listNamesCmds() []*cobra.Command {

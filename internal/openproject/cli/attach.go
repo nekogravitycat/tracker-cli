@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/spf13/cobra"
 
@@ -74,11 +75,19 @@ func (a *app) attachAddCmd() *cobra.Command {
 	}
 }
 
+type savedFile struct {
+	ID       int    `json:"id"`
+	Filename string `json:"filename"`
+	Path     string `json:"path"`
+}
+
 func (a *app) attachGetCmd() *cobra.Command {
-	var out string
+	var dir string
+	var ids []int
+	var overwrite bool
 	cmd := &cobra.Command{
-		Use:   "get <attachment-id>",
-		Short: "Download an attachment",
+		Use:   "get <work-package-id>",
+		Short: "Download a work package's attachments",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
@@ -90,31 +99,45 @@ func (a *app) attachGetCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			var at api.Attachment
-			if err := c.Get(ctx, fmt.Sprintf("/attachments/%d", id), &at); err != nil {
+			files, err := api.List[api.Attachment](ctx, c, fmt.Sprintf("/work_packages/%d/attachments", id), nil)
+			if err != nil {
 				return err
 			}
-			dest := out
-			if dest == "" {
-				// The name comes from the server.
-				dest = kit.SafeName(at.ID, at.FileName)
+			if len(ids) > 0 {
+				for _, want := range ids {
+					if !slices.ContainsFunc(files, func(f api.Attachment) bool { return f.ID == want }) {
+						return fmt.Errorf("work package %d has no attachment %d", id, want)
+					}
+				}
+				files = slices.DeleteFunc(files, func(f api.Attachment) bool { return !slices.Contains(ids, f.ID) })
 			}
-			f, err := os.OpenFile(dest, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
-			if err != nil {
-				return fmt.Errorf("create file: %w", err)
+			if dir == "" {
+				dir = kit.DownloadDir("opj", id)
+				overwrite = true
 			}
-			err = c.Download(ctx, id, f)
-			if cerr := f.Close(); err == nil {
-				err = cerr
+			result := []savedFile{}
+			for _, f := range files {
+				path, err := kit.SaveFile(dir, f.ID, f.FileName, overwrite, func(w io.Writer) error {
+					return c.Download(ctx, f.ID, w)
+				})
+				if err != nil {
+					return err
+				}
+				result = append(result, savedFile{ID: f.ID, Filename: f.FileName, Path: path})
 			}
-			if err != nil {
-				os.Remove(dest)
-				return err
+			if len(files) == 0 {
+				fmt.Fprintln(a.err, "no attachments")
 			}
-			return a.print(map[string]any{"saved": dest}, func(w io.Writer) { fmt.Fprintln(w, "Saved", dest) })
+			return a.print(result, func(w io.Writer) {
+				for _, s := range result {
+					fmt.Fprintln(w, s.Path)
+				}
+			})
 		},
 	}
-	cmd.Flags().StringVarP(&out, "output", "o", "", "destination file, must not exist (default: <id>-<name>)")
+	cmd.Flags().StringVar(&dir, "dir", "", "target directory (default: a per-work-package folder in the temp directory)")
+	cmd.Flags().IntSliceVar(&ids, "id", nil, "download only these attachment IDs")
+	cmd.Flags().BoolVar(&overwrite, "overwrite", false, "replace existing files in --dir")
 	return cmd
 }
 

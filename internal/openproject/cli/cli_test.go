@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"errors"
+	"github.com/nekogravitycat/tracker-cli/internal/kit"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -74,8 +75,8 @@ func TestUpdateNeedsConfirmation(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			s, writes := fakeServer(t)
 			_, err := run(t, s.URL, tc.stdin, tc.interactive, "wp", "update", "7", "-s", "in progress")
-			if !errors.Is(err, errNotConfirmed) {
-				t.Fatalf("err = %v, want errNotConfirmed", err)
+			if !errors.Is(err, kit.ErrNotConfirmed) {
+				t.Fatalf("err = %v, want ErrNotConfirmed", err)
 			}
 			if len(*writes) != 0 {
 				t.Fatalf("wrote without confirmation: %v", *writes)
@@ -176,10 +177,10 @@ func TestDurations(t *testing.T) {
 func TestMatch(t *testing.T) {
 	items := []api.Status{{ID: 1, Name: "Tested"}, {ID: 2, Name: "In testing"}, {ID: 3, Name: "Test"}}
 	key := func(s api.Status) (int, string) { return s.ID, s.Name }
-	if s, err := match("status", "test", items, key); err != nil || s.ID != 3 {
+	if s, err := kit.Match("status", "test", items, key); err != nil || s.ID != 3 {
 		t.Errorf("exact name: %v %v", s, err)
 	}
-	if _, err := match("status", "est", items, key); err == nil {
+	if _, err := kit.Match("status", "est", items, key); err == nil {
 		t.Error("ambiguous query accepted")
 	}
 }
