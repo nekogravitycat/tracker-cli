@@ -29,7 +29,12 @@ func (a *app) loginCmd() *cobra.Command {
 					return errors.New("--url is required without a terminal")
 				}
 				fmt.Fprint(a.err, "OpenProject URL: ")
-				if _, err := fmt.Fscanln(a.in, &host); err != nil {
+				var err error
+				host, err = kit.Interruptible(func() (line string, err error) {
+					_, err = fmt.Fscanln(a.in, &line)
+					return line, err
+				})
+				if err != nil {
 					return err
 				}
 			}
