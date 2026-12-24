@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/nekogravitycat/tracker-cli/internal/kit"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -13,7 +14,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"time"
 )
 
 const (
@@ -28,11 +28,13 @@ type Client struct {
 	host  string
 	token string
 	http  *http.Client
+	// files fetches attachment content, the one call that may be redirected.
+	files *http.Client
 }
 
 // New returns a client for a normalized host.
 func New(host, token string) *Client {
-	return &Client{host: host, token: token, http: &http.Client{Timeout: 60 * time.Second}}
+	return &Client{host: host, token: token, http: kit.APIClient(), files: kit.DownloadClient()}
 }
 
 // Error is a non-2xx response.
@@ -58,7 +60,7 @@ func (b errorBody) String() string {
 	return strings.Join(parts, " ")
 }
 
-func (c *Client) send(ctx context.Context, method, path, contentType string, body io.Reader) (*http.Response, error) {
+func (c *Client) send(ctx context.Context, hc *http.Client, method, path, contentType string, body io.Reader) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, method, c.host+path, body)
 	if err != nil {
 		return nil, err
@@ -68,7 +70,7 @@ func (c *Client) send(ctx context.Context, method, path, contentType string, bod
 	if contentType != "" {
 		req.Header.Set("Content-Type", contentType)
 	}
-	res, err := c.http.Do(req)
+	res, err := hc.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -78,6 +80,9 @@ func (c *Client) send(ctx context.Context, method, path, contentType string, bod
 		var eb errorBody
 		if json.Unmarshal(raw, &eb) != nil || eb.Message == "" {
 			eb.Message = http.StatusText(res.StatusCode)
+		}
+		if to := res.Header.Get("Location"); res.StatusCode < 400 && to != "" {
+			eb.Message = "the server redirected to " + to + ", which is not followed; check the URL"
 		}
 		return nil, &Error{Status: res.StatusCode, Message: eb.String()}
 	}
@@ -109,7 +114,7 @@ func (c *Client) Do(ctx context.Context, method, path string, body, out any) err
 		// OpenProject requires a JSON content type on every write request.
 		contentType = "application/json"
 	}
-	res, err := c.send(ctx, method, prefix+path, contentType, r)
+	res, err := c.send(ctx, c.http, method, prefix+path, contentType, r)
 	if err != nil {
 		return err
 	}
@@ -219,7 +224,7 @@ func (c *Client) Upload(ctx context.Context, workPackage int, name string, conte
 	if err := w.Close(); err != nil {
 		return out, err
 	}
-	res, err := c.send(ctx, http.MethodPost, fmt.Sprintf("%s/work_packages/%d/attachments", prefix, workPackage), w.FormDataContentType(), &buf)
+	res, err := c.send(ctx, c.http, http.MethodPost, fmt.Sprintf("%s/work_packages/%d/attachments", prefix, workPackage), w.FormDataContentType(), &buf)
 	if err != nil {
 		return out, err
 	}
@@ -228,7 +233,7 @@ func (c *Client) Upload(ctx context.Context, workPackage int, name string, conte
 
 // Download streams an attachment's content into w.
 func (c *Client) Download(ctx context.Context, id int, w io.Writer) error {
-	res, err := c.send(ctx, http.MethodGet, fmt.Sprintf("%s/attachments/%d/content", prefix, id), "", nil)
+	res, err := c.send(ctx, c.files, http.MethodGet, fmt.Sprintf("%s/attachments/%d/content", prefix, id), "", nil)
 	if err != nil {
 		return err
 	}

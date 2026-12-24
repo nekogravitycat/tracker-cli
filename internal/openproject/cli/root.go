@@ -2,11 +2,10 @@
 package cli
 
 import (
-	"bufio"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/nekogravitycat/tracker-cli/internal/kit"
 	"io"
 	"os"
 	"os/signal"
@@ -15,7 +14,6 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
-	"golang.org/x/term"
 
 	"github.com/nekogravitycat/tracker-cli/internal/openproject/api"
 	"github.com/nekogravitycat/tracker-cli/internal/openproject/config"
@@ -47,7 +45,7 @@ func newApp() *app {
 		in:          os.Stdin,
 		out:         os.Stdout,
 		err:         os.Stderr,
-		interactive: func() bool { return term.IsTerminal(int(os.Stdin.Fd())) },
+		interactive: kit.Interactive,
 		now:         time.Now,
 		client: func() (*api.Client, error) {
 			cred, err := config.Load()
@@ -72,7 +70,7 @@ func Execute() int {
 		fmt.Fprintln(a.err, err)
 		return exitNotConfirmed
 	default:
-		fmt.Fprintln(a.err, "Error:", err)
+		fmt.Fprintln(a.err, "Error:", kit.Clean(err.Error()))
 		return exitError
 	}
 }
@@ -102,28 +100,24 @@ type change struct {
 // confirm prints what is about to be written and asks for approval. Without a
 // terminal it refuses unless --yes was given.
 func (a *app) confirm(title string, changes []change) error {
-	fmt.Fprintln(a.err, title)
+	w := kit.CleanWriter(a.err)
+	fmt.Fprintln(w, title)
 	for _, c := range changes {
 		switch {
 		case c.old == "":
-			fmt.Fprintf(a.err, "  %s: %s\n", c.field, indent(c.new))
+			fmt.Fprintf(w, "  %s: %s\n", c.field, indent(c.new))
 		default:
-			fmt.Fprintf(a.err, "  %s: %s -> %s\n", c.field, indent(c.old), indent(c.new))
+			fmt.Fprintf(w, "  %s: %s -> %s\n", c.field, indent(c.old), indent(c.new))
 		}
 	}
 	if a.yes {
 		return nil
 	}
 	if !a.interactive() {
-		fmt.Fprintln(a.err, "Re-run with --yes to apply.")
+		fmt.Fprintln(w, "Re-run with --yes to apply.")
 		return errNotConfirmed
 	}
-	fmt.Fprint(a.err, "Apply? [y/N] ")
-	line, err := bufio.NewReader(a.in).ReadString('\n')
-	if err != nil {
-		return errNotConfirmed
-	}
-	if s := strings.ToLower(strings.TrimSpace(line)); s != "y" && s != "yes" {
+	if !kit.Ask(a.in, w, "Apply?") {
 		return errNotConfirmed
 	}
 	return nil
@@ -136,12 +130,9 @@ func indent(s string) string {
 // print writes v as JSON with --json, and otherwise calls text.
 func (a *app) print(v any, text func(w io.Writer)) error {
 	if a.json {
-		enc := json.NewEncoder(a.out)
-		enc.SetIndent("", "  ")
-		enc.SetEscapeHTML(false)
-		return enc.Encode(v)
+		return kit.PrintJSON(a.out, v)
 	}
-	text(a.out)
+	text(kit.CleanWriter(a.out))
 	return nil
 }
 
@@ -150,14 +141,8 @@ func (a *app) print(v any, text func(w io.Writer)) error {
 func (a *app) readText(cmd *cobra.Command, flag, fileFlag string) (string, bool, error) {
 	if cmd.Flags().Changed(fileFlag) {
 		p, _ := cmd.Flags().GetString(fileFlag)
-		var b []byte
-		var err error
-		if p == "-" {
-			b, err = io.ReadAll(a.in)
-		} else {
-			b, err = os.ReadFile(p)
-		}
-		return strings.TrimRight(string(b), "\r\n"), true, err
+		s, err := kit.ReadSource(a.in, p)
+		return strings.TrimRight(s, "\r\n"), true, err
 	}
 	if cmd.Flags().Changed(flag) {
 		s, _ := cmd.Flags().GetString(flag)
@@ -180,14 +165,6 @@ func (a *app) parseDate(s string) (string, error) {
 		return "", fmt.Errorf("invalid date %q, use YYYY-MM-DD, today or yesterday", s)
 	}
 	return s, nil
-}
-
-func parseID(s string) (int, error) {
-	n, err := strconv.Atoi(strings.TrimPrefix(s, "#"))
-	if err != nil || n <= 0 {
-		return 0, fmt.Errorf("invalid ID %q", s)
-	}
-	return n, nil
 }
 
 // match resolves a user-supplied ID or name. An exact name wins over a

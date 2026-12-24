@@ -7,12 +7,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/nekogravitycat/tracker-cli/internal/kit"
 	"io"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
-	"time"
 )
 
 // Client talks to one Mantis instance with one API token.
@@ -30,14 +30,7 @@ func NewClient(baseURL, token string) *Client {
 	return &Client{
 		base:  strings.TrimRight(baseURL, "/"),
 		token: token,
-		http: &http.Client{
-			Timeout: 2 * time.Minute,
-			// A redirect would carry the token to wherever the server points,
-			// and Mantis only redirects API calls when something is wrong.
-			CheckRedirect: func(*http.Request, []*http.Request) error {
-				return http.ErrUseLastResponse
-			},
-		},
+		http:  kit.APIClient(),
 	}
 }
 

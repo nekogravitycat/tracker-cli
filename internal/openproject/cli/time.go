@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
+	"github.com/nekogravitycat/tracker-cli/internal/kit"
 	"io"
 	"math"
 	"net/http"
@@ -248,7 +249,7 @@ func (a *app) timeAddCmd() *cobra.Command {
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
-			id, err := parseID(args[0])
+			id, err := kit.ParseID(args[0])
 			if err != nil {
 				return err
 			}
@@ -299,7 +300,7 @@ func (a *app) timeEditCmd() *cobra.Command {
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
-			id, err := parseID(args[0])
+			id, err := kit.ParseID(args[0])
 			if err != nil {
 				return err
 			}
@@ -346,7 +347,7 @@ func (a *app) timeRmCmd() *cobra.Command {
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
-			id, err := parseID(args[0])
+			id, err := kit.ParseID(args[0])
 			if err != nil {
 				return err
 			}

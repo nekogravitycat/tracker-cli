@@ -3,12 +3,11 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"github.com/nekogravitycat/tracker-cli/internal/kit"
 	"io"
 	"os"
-	"strings"
 
 	"github.com/spf13/cobra"
-	"golang.org/x/term"
 
 	"github.com/nekogravitycat/tracker-cli/internal/openproject/api"
 	"github.com/nekogravitycat/tracker-cli/internal/openproject/config"
@@ -39,23 +38,9 @@ func (a *app) loginCmd() *cobra.Command {
 				return err
 			}
 
-			var raw []byte
-			switch {
-			case tokenStdin:
-				raw, err = io.ReadAll(a.in)
-			case a.interactive():
-				fmt.Fprint(a.err, "API token (input hidden): ")
-				raw, err = term.ReadPassword(int(os.Stdin.Fd()))
-				fmt.Fprintln(a.err)
-			default:
-				return errors.New("no terminal to ask for the token, use --token-stdin")
-			}
+			token, err := kit.ReadToken(a.in, a.err, "API token (input hidden): ", tokenStdin, a.interactive())
 			if err != nil {
 				return err
-			}
-			token := strings.TrimSpace(string(raw))
-			if token == "" {
-				return errors.New("token is empty")
 			}
 
 			var me api.User
@@ -65,7 +50,7 @@ func (a *app) loginCmd() *cobra.Command {
 			if err := config.Save(host, token, insecure); err != nil {
 				return err
 			}
-			fmt.Fprintf(a.out, "Logged in to %s as %s (#%d)\n", host, me.Name, me.ID)
+			fmt.Fprintf(a.out, "Logged in to %s as %s (#%d)\n", host, kit.Clean(me.Name), me.ID)
 			return nil
 		},
 	}
@@ -81,8 +66,12 @@ func (a *app) logoutCmd() *cobra.Command {
 		Short: "Remove the stored token",
 		Args:  cobra.NoArgs,
 		RunE: func(*cobra.Command, []string) error {
-			if err := config.Delete(); err != nil {
+			warning, err := config.Delete()
+			if err != nil {
 				return err
+			}
+			if warning != "" {
+				fmt.Fprintln(a.err, "Warning:", kit.Clean(warning))
 			}
 			fmt.Fprintln(a.out, "Logged out")
 			return nil

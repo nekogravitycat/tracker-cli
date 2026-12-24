@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"fmt"
+	"github.com/nekogravitycat/tracker-cli/internal/kit"
 	"strconv"
 	"strings"
 
@@ -27,14 +28,14 @@ func (a *app) projectCommand() *cobra.Command {
 				return err
 			}
 			if a.asJSON {
-				return printJSON(cmd.OutOrStdout(), projects)
+				return kit.PrintJSON(cmd.OutOrStdout(), projects)
 			}
 			for _, p := range projects {
 				names := make([]string, len(p.Categories))
 				for i, c := range p.Categories {
 					names[i] = c.Name
 				}
-				fmt.Fprintf(cmd.OutOrStdout(), "%4d  %s  [%s]\n", p.ID, clean(p.Name), clean(strings.Join(names, ", ")))
+				fmt.Fprintf(human(cmd), "%4d  %s  [%s]\n", p.ID, kit.Clean(p.Name), kit.Clean(strings.Join(names, ", ")))
 			}
 			return nil
 		},

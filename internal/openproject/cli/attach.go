@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"github.com/nekogravitycat/tracker-cli/internal/kit"
 	"io"
 	"net/http"
 	"os"
@@ -25,7 +26,7 @@ func (a *app) attachAddCmd() *cobra.Command {
 		Args:  cobra.MinimumNArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
-			id, err := parseID(args[0])
+			id, err := kit.ParseID(args[0])
 			if err != nil {
 				return err
 			}
@@ -81,7 +82,7 @@ func (a *app) attachGetCmd() *cobra.Command {
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
-			id, err := parseID(args[0])
+			id, err := kit.ParseID(args[0])
 			if err != nil {
 				return err
 			}
@@ -95,11 +96,8 @@ func (a *app) attachGetCmd() *cobra.Command {
 			}
 			dest := out
 			if dest == "" {
-				// The name comes from the server, so keep only its last element.
-				dest = filepath.Base(at.FileName)
-				if !filepath.IsLocal(dest) || dest == "." {
-					return fmt.Errorf("unsafe file name %q, use --output", at.FileName)
-				}
+				// The name comes from the server.
+				dest = kit.SafeName(at.ID, at.FileName)
 			}
 			f, err := os.OpenFile(dest, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 			if err != nil {
@@ -116,7 +114,7 @@ func (a *app) attachGetCmd() *cobra.Command {
 			return a.print(map[string]any{"saved": dest}, func(w io.Writer) { fmt.Fprintln(w, "Saved", dest) })
 		},
 	}
-	cmd.Flags().StringVarP(&out, "output", "o", "", "destination file, must not exist (default: the attachment's name)")
+	cmd.Flags().StringVarP(&out, "output", "o", "", "destination file, must not exist (default: <id>-<name>)")
 	return cmd
 }
 
@@ -127,7 +125,7 @@ func (a *app) attachRmCmd() *cobra.Command {
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
-			id, err := parseID(args[0])
+			id, err := kit.ParseID(args[0])
 			if err != nil {
 				return err
 			}

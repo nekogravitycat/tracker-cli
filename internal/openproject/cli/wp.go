@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"github.com/nekogravitycat/tracker-cli/internal/kit"
 	"io"
 	"net/http"
 	"slices"
@@ -291,7 +292,7 @@ func (a *app) wpShowCmd() *cobra.Command {
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
-			id, err := parseID(args[0])
+			id, err := kit.ParseID(args[0])
 			if err != nil {
 				return err
 			}
@@ -488,7 +489,7 @@ func (a *app) wpCreateCmd() *cobra.Command {
 				}
 			}
 			if parent != "" {
-				id, err := parseID(parent)
+				id, err := kit.ParseID(parent)
 				if err != nil {
 					return err
 				}
@@ -523,7 +524,7 @@ func (a *app) wpCreateCmd() *cobra.Command {
 				uid = me.ID
 				changes = append(changes, change{"assignee", "", me.Name})
 			default:
-				if uid, err = parseID(assignee); err != nil {
+				if uid, err = kit.ParseID(assignee); err != nil {
 					return err
 				}
 				changes = append(changes, change{"assignee", "", "user #" + assignee})
@@ -573,7 +574,7 @@ func (a *app) wpUpdateCmd() *cobra.Command {
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
-			id, err := parseID(args[0])
+			id, err := kit.ParseID(args[0])
 			if err != nil {
 				return err
 			}
@@ -634,7 +635,7 @@ func (a *app) wpCommentCmd() *cobra.Command {
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
-			id, err := parseID(args[0])
+			id, err := kit.ParseID(args[0])
 			if err != nil {
 				return err
 			}

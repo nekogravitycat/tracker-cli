@@ -52,12 +52,29 @@ func TestStorage(t *testing.T) {
 				t.Fatalf("token reused for another host: %+v", c)
 			}
 			t.Setenv(EnvHost, "")
-			if err := Delete(); err != nil {
+			if _, err := Delete(); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := Load(); err == nil {
 				t.Fatal("still logged in after Delete")
 			}
 		})
+	}
+}
+
+func TestDeleteClearsEarlierKeychainToken(t *testing.T) {
+	isolate(t)
+	const host = "https://a.example"
+	if err := Save(host, "old", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := Save(host, "new", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Delete(); err != nil {
+		t.Fatal(err)
+	}
+	if token, err := keyring.Get(appName, host); err == nil {
+		t.Fatalf("token left in the keychain: %q", token)
 	}
 }

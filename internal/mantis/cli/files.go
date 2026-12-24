@@ -4,7 +4,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"io"
+	"github.com/nekogravitycat/tracker-cli/internal/kit"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -25,18 +25,8 @@ func readText(cmd *cobra.Command, what, inline, source string) (string, error) {
 	if source == "" {
 		return strings.TrimSpace(inline), nil
 	}
-	var data []byte
-	var err error
-	if source == "-" {
-		data, err = io.ReadAll(cmd.InOrStdin())
-	} else {
-		data, err = os.ReadFile(source)
-	}
-	if err != nil {
-		return "", err
-	}
-	// Windows tools often write a byte order mark.
-	return strings.TrimSpace(strings.TrimPrefix(string(data), "\ufeff")), nil
+	data, err := kit.ReadSource(cmd.InOrStdin(), source)
+	return strings.TrimSpace(data), err
 }
 
 // readUploads loads files and returns a listing for the confirmation preview.
@@ -58,28 +48,6 @@ func readUploads(paths []string) ([]mantis.Upload, string, error) {
 	return uploads, listing.String(), nil
 }
 
-// localName turns an attachment name chosen by another user into a file name
-// that is safe on every platform and cannot leave the target directory. The
-// file ID prefix keeps equal names apart.
-func localName(id int, filename string) string {
-	safe := strings.Map(func(r rune) rune {
-		if r < 0x20 || r == 0x7f || strings.ContainsRune(`<>:"/\|?*`, r) {
-			return '_'
-		}
-		return r
-	}, filename)
-	safe = strings.TrimRight(safe, ". ")
-	// Keep the name within common file system limits, preserving the extension.
-	if len(safe) > 150 {
-		ext := filepath.Ext(safe)
-		if len(ext) > 20 {
-			ext = ""
-		}
-		safe = strings.ToValidUTF8(safe[:150-len(ext)], "") + ext
-	}
-	return strconv.Itoa(id) + "-" + safe
-}
-
 type saved struct {
 	ID          int    `json:"id"`
 	Filename    string `json:"filename"`
@@ -92,7 +60,7 @@ func saveFile(dir string, f mantis.Attachment, overwrite bool) (saved, error) {
 	if err != nil {
 		return saved{}, fmt.Errorf("file %d: %w", f.ID, err)
 	}
-	path, err := filepath.Abs(filepath.Join(dir, localName(f.ID, f.Filename)))
+	path, err := filepath.Abs(filepath.Join(dir, kit.SafeName(f.ID, f.Filename)))
 	if err != nil {
 		return saved{}, err
 	}
@@ -123,7 +91,7 @@ func (a *app) issueDownloadCommand() *cobra.Command {
 		Short: "Download an issue's attachments, including those on notes",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			id, err := parseID(args[0])
+			id, err := kit.ParseID(args[0])
 			if err != nil {
 				return err
 			}
@@ -155,7 +123,7 @@ func (a *app) issueDownloadCommand() *cobra.Command {
 			result := []saved{}
 			for _, f := range files {
 				if f.Content == "" {
-					fmt.Fprintf(cmd.ErrOrStderr(), "skipped file %d (%s): the server has no content for it\n", f.ID, clean(f.Filename))
+					fmt.Fprintf(cmd.ErrOrStderr(), "skipped file %d (%s): the server has no content for it\n", f.ID, kit.Clean(f.Filename))
 					continue
 				}
 				s, err := saveFile(dir, f, overwrite)
@@ -165,10 +133,10 @@ func (a *app) issueDownloadCommand() *cobra.Command {
 				result = append(result, s)
 			}
 			if a.asJSON {
-				return printJSON(cmd.OutOrStdout(), result)
+				return kit.PrintJSON(cmd.OutOrStdout(), result)
 			}
 			for _, s := range result {
-				fmt.Fprintln(cmd.OutOrStdout(), clean(s.Path))
+				fmt.Fprintln(human(cmd), kit.Clean(s.Path))
 			}
 			if len(files) == 0 {
 				fmt.Fprintln(cmd.ErrOrStderr(), "no attachments")
@@ -192,7 +160,7 @@ func (a *app) issueNoteCommand() *cobra.Command {
 		Example: "  mantis issue note add 123 --text \"Fixed in build 42\"",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			id, err := parseID(args[0])
+			id, err := kit.ParseID(args[0])
 			if err != nil {
 				return err
 			}
@@ -228,9 +196,9 @@ func (a *app) issueNoteCommand() *cobra.Command {
 				return err
 			}
 			if a.asJSON {
-				return printJSON(cmd.OutOrStdout(), map[string]int{"issue_id": id, "note_id": noteID})
+				return kit.PrintJSON(cmd.OutOrStdout(), map[string]int{"issue_id": id, "note_id": noteID})
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Added note %d to #%d\n", noteID, id)
+			fmt.Fprintf(human(cmd), "Added note %d to #%d\n", noteID, id)
 			return nil
 		},
 	}
@@ -251,7 +219,7 @@ func (a *app) issueAttachCommand() *cobra.Command {
 		Short: "Upload files to an issue",
 		Args:  cobra.MinimumNArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			id, err := parseID(args[0])
+			id, err := kit.ParseID(args[0])
 			if err != nil {
 				return err
 			}
@@ -274,9 +242,9 @@ func (a *app) issueAttachCommand() *cobra.Command {
 				return err
 			}
 			if a.asJSON {
-				return printJSON(cmd.OutOrStdout(), map[string]int{"issue_id": id, "uploaded": len(files)})
+				return kit.PrintJSON(cmd.OutOrStdout(), map[string]int{"issue_id": id, "uploaded": len(files)})
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Uploaded %d file(s) to #%d\n", len(files), id)
+			fmt.Fprintf(human(cmd), "Uploaded %d file(s) to #%d\n", len(files), id)
 			return nil
 		},
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/nekogravitycat/tracker-cli/internal/kit"
 	"io"
 	"slices"
 	"strings"
@@ -117,11 +118,11 @@ func (a *app) issueListCommand() *cobra.Command {
 				return err
 			}
 			if a.asJSON {
-				return printJSON(cmd.OutOrStdout(), issues)
+				return kit.PrintJSON(cmd.OutOrStdout(), issues)
 			}
 			for _, i := range issues {
-				fmt.Fprintf(cmd.OutOrStdout(), "%7d  %-12s %-14s %s  [%s]\n",
-					i.ID, name(i.Status), clean(name(i.Handler)), clean(i.Summary), clean(name(i.Project)))
+				fmt.Fprintf(human(cmd), "%7d  %-12s %-14s %s  [%s]\n",
+					i.ID, name(i.Status), kit.Clean(name(i.Handler)), kit.Clean(i.Summary), kit.Clean(name(i.Project)))
 			}
 			if len(issues) == 0 {
 				fmt.Fprintln(cmd.ErrOrStderr(), "no matching issues")
@@ -147,7 +148,7 @@ func (a *app) issueGetCommand() *cobra.Command {
 		Short: "Show one issue with its notes and attachment list",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			id, err := parseID(args[0])
+			id, err := kit.ParseID(args[0])
 			if err != nil {
 				return err
 			}
@@ -160,7 +161,7 @@ func (a *app) issueGetCommand() *cobra.Command {
 				return err
 			}
 			if a.asJSON {
-				return printJSON(cmd.OutOrStdout(), issue)
+				return kit.PrintJSON(cmd.OutOrStdout(), issue)
 			}
 			printIssue(cmd.OutOrStdout(), issue)
 			return nil
@@ -176,7 +177,7 @@ func name(r *mantis.Ref) string {
 }
 
 func printIssue(w io.Writer, i *mantis.Issue) {
-	p := func(format string, args ...any) { fmt.Fprint(w, clean(fmt.Sprintf(format, args...))) }
+	p := func(format string, args ...any) { fmt.Fprint(w, kit.Clean(fmt.Sprintf(format, args...))) }
 	p("#%d %s\n", i.ID, i.Summary)
 	p("project: %s / %s\n", name(i.Project), name(i.Category))
 	p("status: %s (%s)  priority: %s  severity: %s\n", name(i.Status), name(i.Resolution), name(i.Priority), name(i.Severity))
@@ -245,7 +246,7 @@ func (a *app) issueUpdateCommand() *cobra.Command {
 		Example: "  mantis issue update 123 --status resolved --resolution fixed",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			id, err := parseID(args[0])
+			id, err := kit.ParseID(args[0])
 			if err != nil {
 				return err
 			}
@@ -277,10 +278,10 @@ func (a *app) issueUpdateCommand() *cobra.Command {
 				return fmt.Errorf("the update was sent, but reading it back failed: %w", err)
 			}
 			if a.asJSON {
-				return printJSON(cmd.OutOrStdout(), after)
+				return kit.PrintJSON(cmd.OutOrStdout(), after)
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "#%d is now: status %s (%s), handler %s, priority %s, severity %s\n",
-				id, name(after.Status), name(after.Resolution), clean(name(after.Handler)), name(after.Priority), name(after.Severity))
+			fmt.Fprintf(human(cmd), "#%d is now: status %s (%s), handler %s, priority %s, severity %s\n",
+				id, name(after.Status), name(after.Resolution), kit.Clean(name(after.Handler)), name(after.Priority), name(after.Severity))
 			return nil
 		},
 	}
@@ -349,9 +350,9 @@ func (a *app) issueCreateCommand() *cobra.Command {
 				return err
 			}
 			if a.asJSON {
-				return printJSON(cmd.OutOrStdout(), issue)
+				return kit.PrintJSON(cmd.OutOrStdout(), issue)
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Created #%d\n", issue.ID)
+			fmt.Fprintf(human(cmd), "Created #%d\n", issue.ID)
 			return nil
 		},
 	}

@@ -1,14 +1,10 @@
 package cli
 
 import (
-	"bufio"
-	"errors"
 	"fmt"
-	"os"
-	"strings"
+	"github.com/nekogravitycat/tracker-cli/internal/kit"
 
 	"github.com/spf13/cobra"
-	"golang.org/x/term"
 
 	mantis "github.com/nekogravitycat/tracker-cli/internal/mantis/api"
 	"github.com/nekogravitycat/tracker-cli/internal/mantis/config"
@@ -27,28 +23,10 @@ func (a *app) loginCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			var token string
-			if fromStdin {
-				line, err := bufio.NewReader(cmd.InOrStdin()).ReadString('\n')
-				if err != nil && line == "" {
-					return err
-				}
-				token = line
-			} else {
-				if !term.IsTerminal(int(os.Stdin.Fd())) {
-					return errors.New("no terminal to type the token into: use --token-stdin")
-				}
-				fmt.Fprintf(cmd.ErrOrStderr(), "API token for %s (input hidden): ", serverURL)
-				data, err := term.ReadPassword(int(os.Stdin.Fd()))
-				fmt.Fprintln(cmd.ErrOrStderr())
-				if err != nil {
-					return err
-				}
-				token = string(data)
-			}
-			token = strings.TrimSpace(token)
-			if token == "" {
-				return errors.New("empty token")
+			token, err := kit.ReadToken(cmd.InOrStdin(), cmd.ErrOrStderr(),
+				"API token for "+serverURL+" (input hidden): ", fromStdin, a.interactive())
+			if err != nil {
+				return err
 			}
 			user, err := mantis.NewClient(serverURL, token).Me(cmd.Context())
 			if err != nil {
@@ -57,7 +35,7 @@ func (a *app) loginCommand() *cobra.Command {
 			if err := config.Save(serverURL, token); err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Logged in to %s as %s\n", serverURL, clean(user.Name))
+			fmt.Fprintf(human(cmd), "Logged in to %s as %s\n", serverURL, kit.Clean(user.Name))
 			return nil
 		},
 	}
@@ -78,7 +56,7 @@ func (a *app) logoutCommand() *cobra.Command {
 			if err := config.Forget(serverURL); err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Removed the saved token for %s\n", serverURL)
+			fmt.Fprintf(human(cmd), "Removed the saved token for %s\n", serverURL)
 			return nil
 		},
 	}
@@ -99,13 +77,13 @@ func (a *app) whoamiCommand() *cobra.Command {
 				return err
 			}
 			if a.asJSON {
-				return printJSON(cmd.OutOrStdout(), map[string]any{"user": user, "server_version": client.ServerVersion})
+				return kit.PrintJSON(cmd.OutOrStdout(), map[string]any{"user": user, "server_version": client.ServerVersion})
 			}
 			access := ""
 			if user.AccessLevel != nil {
 				access = " (" + user.AccessLevel.Name + ")"
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "%s%s on MantisBT %s\n", clean(user.Name), access, client.ServerVersion)
+			fmt.Fprintf(human(cmd), "%s%s on MantisBT %s\n", kit.Clean(user.Name), access, client.ServerVersion)
 			return nil
 		},
 	}
